@@ -18600,6 +18600,76 @@ impl ResolvedModel {
         parts
     }
 
+    /// Whether a flow usage is a message, not a flow. A flow usage that
+    /// redefines flow usages is a message if one of them is a message, else
+    /// a flow; a succession flow usage is a flow. Any other flow usage with
+    /// owned end features is a flow (SysML `checkFlowUsageFlowSpecialization`:
+    /// it specializes `Flows::flows`), and the rest are messages. This model
+    /// builds the `from` and `to` of a `message` as owned flow ends, where
+    /// SysML has message events, so the rule alone would make every message
+    /// with ends a flow; therefore only a usage declared with `flow` counts
+    /// as having flow ends.
+    pub fn is_message(&mut self, e: ElementRef) -> bool {
+        self.is_message_from(e, &mut HashSet::new())
+    }
+
+    fn is_message_from(&mut self, e: ElementRef, seen: &mut HashSet<usize>) -> bool {
+        if !seen.insert(e.0) || self.b.elements[e.0].ty != "FlowUsage" {
+            return false;
+        }
+        let redefined: Vec<ElementRef> = self
+            .redefinition_targets(e)
+            .into_iter()
+            .filter(|x| matches!(self.b.elements[x.0].ty, "FlowUsage" | "SuccessionFlowUsage"))
+            .collect();
+        if !redefined.is_empty() {
+            return redefined.into_iter().any(|x| self.is_message_from(x, seen));
+        }
+        let ends = self.b.owned_member_elems(e.0, true).into_iter().any(|f| {
+            self.b.elements[f]
+                .props
+                .get("isEnd")
+                .and_then(|v| v.as_bool())
+                == Some(true)
+        });
+        !(ends && self.b.payload_flows.contains(&e.0))
+    }
+
+    /// The events that a message starts and ends at, as event usages name
+    /// them: the first event usage that refers to or redefines
+    /// `m.sourceEvent`, and the first for `m.targetEvent`
+    /// (`event m.sourceEvent;`), in model order.
+    pub fn message_events(&mut self, m: ElementRef) -> [Option<ElementRef>; 2] {
+        let ends = ["Flows::Message::sourceEvent", "Flows::Message::targetEvent"]
+            .map(|q| self.resolve_qualified(q));
+        let events: Vec<ElementRef> = self
+            .user_elements()
+            .filter(|&e| self.b.elements[e.0].ty == "EventOccurrenceUsage")
+            .collect();
+        let mut out = [None, None];
+        for e in events {
+            let mut chains = self.referenced_features(e);
+            chains.extend(self.redefined_chains(e));
+            for chain in chains {
+                let [.., owner, last] = chain[..] else {
+                    continue;
+                };
+                if owner != m {
+                    continue;
+                }
+                for (slot, end) in out.iter_mut().zip(ends) {
+                    let Some(end) = end else {
+                        continue;
+                    };
+                    if slot.is_none() && (last == end || self.conforms(last, end)) {
+                        *slot = Some(e);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Whether a transition is a default target succession, `else t;`
     /// (SysML `DefaultTargetSuccession`): a transition of an action,
     /// calculation or case body that writes no name, source, trigger, guard

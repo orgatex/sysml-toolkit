@@ -94,6 +94,7 @@ mod kerml;
 mod lexer;
 mod libcache;
 mod literal_results;
+mod messages;
 mod meta_cast_chains;
 mod metadata_about;
 mod metadata_results;
