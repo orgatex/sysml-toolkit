@@ -50,6 +50,9 @@ pub fn incompatible_typings(r: &crate::json::ResolvedModel) -> Vec<IncompatibleT
     typing::incompatible_typings(r)
 }
 
+/// The code of the warning that a reference does not resolve.
+pub const UNRESOLVED_REFERENCE: &str = "unresolvedReference";
+
 /// Semantic diagnostics whose rule names occur in the pinned XMI. Labels
 /// introduced by later validator versions are tracked separately in the
 /// external-fixture contracts and do not enlarge the normative denominator.
@@ -189,7 +192,10 @@ pub fn validate_model_with(
             ),
             None => format!("unresolved reference `{}`", qn.to_display_string()),
         };
-        out.push((unit, Diagnostic::warning(qn.span, message)));
+        out.push((
+            unit,
+            Diagnostic::warning(qn.span, message).with_code(UNRESOLVED_REFERENCE),
+        ));
     }
     for (unit, qn) in report.ambiguous {
         if model.is_library_unit(unit) {

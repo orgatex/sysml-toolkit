@@ -1180,11 +1180,10 @@ fn redefinition_fanout_preserves_inherited_overrides_and_named_members() {
     let rows = emit(&model);
     let edge = rows.iter().find(|e| e["@type"] == "Redefinition").unwrap();
     assert_eq!(edge["redefinedFeature"]["@ref"], "x");
-    assert!(
-        check::validate_model(&model)
-            .iter()
-            .any(|(_, d)| d.message.contains("unresolved reference `x`"))
-    );
+    assert!(check::validate_model(&model).iter().any(|(_, d)| {
+        d.message.contains("unresolved reference `x`")
+            && d.code == Some(check::UNRESOLVED_REFERENCE)
+    }));
 }
 
 #[cfg(feature = "json")]
