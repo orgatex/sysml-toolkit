@@ -18600,6 +18600,31 @@ impl ResolvedModel {
         parts
     }
 
+    /// Whether a transition is a default target succession, `else t;`
+    /// (SysML `DefaultTargetSuccession`): a transition of an action,
+    /// calculation or case body that writes no name, source, trigger, guard
+    /// or effect. In a state body the same shape is `transition then t;`.
+    pub fn is_default_target(&mut self, e: ElementRef) -> bool {
+        if self.b.elements[e.0].ty != "TransitionUsage"
+            || self.element_name(e).is_some()
+            || self.element_declared_short_name(e).is_some()
+            || self.b.transition_guards.get(&e.0).is_some()
+            || implied::written_transition_source(&self.b, e.0) != implied::TransitionSource::None
+            || self.b.elements[e.0]
+                .owned_relationships
+                .iter()
+                .any(|&r| self.b.elements[r].ty == "TransitionFeatureMembership")
+        {
+            return false;
+        }
+        self.owner(e).is_some_and(|o| {
+            let ty = self.b.elements[o.0].ty;
+            (metaclass_conforms(ty, "ActionDefinition") || metaclass_conforms(ty, "ActionUsage"))
+                && !metaclass_conforms(ty, "StateDefinition")
+                && !metaclass_conforms(ty, "StateUsage")
+        })
+    }
+
     /// A state's entry/do/exit subactions in declaration order:
     /// (`"entry"` | `"do"` | `"exit"`, the action element).
     pub fn state_subactions(&mut self, e: ElementRef) -> Vec<(String, ElementRef)> {

@@ -54,6 +54,7 @@ mod cross_feature_operations;
 mod cross_feature_scopes;
 mod default_featuring_identity;
 mod default_multiplicity;
+mod default_targets;
 mod derived_api;
 mod derived_correspondence;
 mod derived_parity;
