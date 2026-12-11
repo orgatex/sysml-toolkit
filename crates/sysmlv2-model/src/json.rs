@@ -17748,7 +17748,9 @@ impl ResolvedModel {
 
     /// The element's declared prefix keywords in header order — the
     /// graphical notation's «prefix … kind» vocabulary. `variation`
-    /// subsumes its implied `abstract`.
+    /// subsumes its implied `abstract`. An enumeration definition is a
+    /// variation by derivation, but `enum def` writes neither
+    /// `variation` nor `abstract`.
     pub fn prefix_keywords(&self, e: ElementRef) -> Vec<&'static str> {
         let flag = |key: &str| {
             self.b.elements[e.0]
@@ -17758,10 +17760,12 @@ impl ResolvedModel {
                 .unwrap_or(false)
         };
         let mut out = Vec::new();
-        if flag("isVariation") {
-            out.push("variation");
-        } else if flag("isAbstract") {
-            out.push("abstract");
+        if self.element_type(e) != "EnumerationDefinition" {
+            if flag("isVariation") {
+                out.push("variation");
+            } else if flag("isAbstract") {
+                out.push("abstract");
+            }
         }
         if flag("isIndividual") {
             out.push("individual");
