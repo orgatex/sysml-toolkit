@@ -627,14 +627,14 @@ fn interconnection_golden() {
     let expected = "@startuml
 package \"Rig\" as n1 {
   rectangle \"Tank\" as n2 <<part def>> {
-    port \"fuelOut : FuelPort\" as n3
+    port \"fuelOut\" as n3
   }
   rectangle \"rig\" as n4 <<part>> {
     rectangle \"tank : Tank\" as n5 <<part>> {
-      port \"fuelOut : FuelPort\" as n6
+      portout \"fuelOut\" as n6
     }
     rectangle \"eng\" as n7 <<part>> {
-      portin \"fuelIn : FuelPort\" as n8
+      portin \"fuelIn\" as n8
     }
   }
 }
@@ -654,7 +654,7 @@ fn interconnection_element_scoped() {
     assert!(out.contains("\"tank : Tank\""), "{out}");
     // The definition is off-diagram, but its port still renders on the
     // usage and the connection still lands on it.
-    assert!(out.contains("port \"fuelOut : FuelPort\""), "{out}");
+    assert!(out.contains("portout \"fuelOut\""), "{out}");
     assert!(out.contains(" : c1\n"), "{out}");
 }
 
@@ -1543,14 +1543,14 @@ fn view_directed_rendering() {
         out,
         r#"@startuml
 rectangle "amp : Amp" as n1 <<part>> {
-  port "line : Jack" as n2
-  port "aux : Jack" as n3
+  portout "line" as n2
+  port "aux" as n3
 }
 rectangle "main : Speaker" as n4 <<part>> {
-  port "feed : Jack" as n5
+  portin "feed" as n5
 }
 rectangle "monitor : Speaker" as n6 <<part>> {
-  port "feed : Jack" as n7
+  port "feed" as n7
 }
 n2 -- n5 : «interface»
 @enduml
@@ -4003,4 +4003,51 @@ fn unresolved_reference_nodes_read_as_written() {
     }
     let out = plantuml(&mut r, Some(root), &view_opts(View::Interconnection));
     assert!(out.contains("rectangle \"spare tank\" as "), "{out}");
+}
+
+/// A port shows its name only and takes its side from the connector:
+/// the source end is a `portout`, the target end a `portin`. A long
+/// `name : Type` label beside the port lies on the connector, and a
+/// port on the top edge sends the connector through the part's title.
+#[test]
+fn interconnection_port_sides_follow_the_connector() {
+    let src = "package P {
+        port def M;
+        part def A { port m : M; }
+        part def S { port m : ~M; }
+        part def Sys {
+            part a : A;
+            part s : S;
+            connect a.m to s.m;
+        }
+    }";
+    let mut r = resolved(src);
+    let root = r.resolve_qualified("P::Sys").expect("resolves");
+    let out = plantuml(&mut r, Some(root), &view_opts(View::Interconnection));
+    assert!(out.contains("portout \"m\""), "{out}");
+    assert!(out.contains("portin \"m\""), "{out}");
+    assert!(!out.contains(": M"), "{out}");
+    assert!(!out.contains(": ~M"), "{out}");
+}
+
+/// The doc of a block with content is a note inside the block, with no
+/// link line; a link line to the block's border can run far from it.
+#[test]
+fn interconnection_note_of_a_block_sits_inside_it() {
+    let src = "package P {
+        part def B;
+        part def Sys {
+            doc /* The system. */
+            part b : B;
+        }
+    }";
+    let mut r = resolved(src);
+    let root = r.resolve_qualified("P::Sys").expect("resolves");
+    let opts = view_opts(View::Interconnection);
+    let out = plantuml(&mut r, Some(root), &opts);
+    let open = out.find("<<part def>> {").expect("Sys opens a block");
+    let note = out.find("note \"«doc»\\nThe system.").expect("a doc note");
+    let close = out.rfind("\n}\n").expect("Sys closes");
+    assert!(open < note && note < close, "{out}");
+    assert!(!out.contains(" .. "), "{out}");
 }

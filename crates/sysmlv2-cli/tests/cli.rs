@@ -1547,7 +1547,7 @@ fn viz_element_view_takes_an_inherited_rendering() {
     // The rendering the definition declares: parts as blocks, with ports.
     let wiring = viz(&["--element", "P::wiring"]);
     assert!(wiring.contains("rectangle \"rig\""), "{wiring}");
-    assert!(wiring.contains("port \"line : Jack\""), "{wiring}");
+    assert!(wiring.contains("portout \"line\""), "{wiring}");
     // The view's own rendering wins over the inherited one.
     let outline = viz(&["--element", "P::outline"]);
     assert!(outline.contains("class \"rig\""), "{outline}");

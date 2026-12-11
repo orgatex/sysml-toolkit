@@ -2097,15 +2097,26 @@ pub(crate) fn emit_notes(
     alias: &HashMap<ElementRef, String>,
     out: &mut String,
 ) {
-    if !opts.show_notes {
-        return;
-    }
     let mut k = 0usize;
-    for (note, target, name, body) in r.annotation_notes() {
+    for (target, text) in note_texts(r, opts) {
         let Some(a) = alias.get(&target) else {
             continue;
         };
         k += 1;
+        let _ = writeln!(out, "note \"{text}\" as c{k}");
+        let _ = writeln!(out, "c{k} .. {a}");
+    }
+}
+
+/// The annotated element and the escaped note text of every
+/// comment/documentation body, in model order; empty when notes are
+/// off. A documentation note starts with `«doc»`.
+pub(crate) fn note_texts(r: &mut ResolvedModel, opts: &VizOptions) -> Vec<(ElementRef, String)> {
+    if !opts.show_notes {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (note, target, name, body) in r.annotation_notes() {
         let text = if r.element_type(note) == "Documentation" {
             let header = match name {
                 Some(n) => format!("«doc» {n}"),
@@ -2115,9 +2126,9 @@ pub(crate) fn emit_notes(
         } else {
             note_text(&body)
         };
-        let _ = writeln!(out, "note \"{text}\" as c{k}");
-        let _ = writeln!(out, "c{k} .. {a}");
+        out.push((target, text));
     }
+    out
 }
 
 /// A note body as the text of a quoted single-line `note "…" as x`:

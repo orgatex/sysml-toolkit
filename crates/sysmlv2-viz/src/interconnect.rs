@@ -29,8 +29,8 @@ use std::fmt::Write as _;
 use sysmlv2_model::json::{ElementRef, ResolvedModel};
 
 use crate::{
-    VizOptions, behavior, escape, frame, inline_label, link_suffix, node_usage_label, stereo_text,
-    stereotype, style_header, usage_label,
+    VizOptions, behavior, display_name, escape, frame, inline_label, link_suffix, node_usage_label,
+    stereo_text, stereotype, style_header, usage_label,
 };
 
 /// Connector-family metaclasses rendered as edges, not nodes.
@@ -126,7 +126,14 @@ pub(crate) fn emit(
         behavior_edges: Vec::new(),
         rendered: Vec::new(),
         content: HashMap::new(),
+        notes: Vec::new(),
+        notes_inside: 0,
+        port_keyword: HashMap::new(),
     };
+    em.notes = crate::note_texts(em.r, opts)
+        .into_iter()
+        .map(|(target, text)| (target, Some(text)))
+        .collect();
     for &e in tops {
         em.render(e, 0);
     }
@@ -135,14 +142,20 @@ pub(crate) fn emit(
         em.emit_behavior_edges();
         em.emit_reference_edges();
     }
-    let Emitter {
-        r,
-        alias,
-        body,
-        mut edges,
-        ..
-    } = em;
-    crate::emit_notes(r, opts, &alias, &mut edges);
+    let mut body = std::mem::take(&mut em.body);
+    for (port, keyword) in &em.port_keyword {
+        body = body.replace(&port_marker(port), keyword);
+    }
+    let mut edges = std::mem::take(&mut em.edges);
+    let mut k = em.notes_inside;
+    for (target, text) in &em.notes {
+        let (Some(text), Some(a)) = (text, em.alias.get(target)) else {
+            continue;
+        };
+        k += 1;
+        let _ = writeln!(edges, "note \"{text}\" as c{k}");
+        let _ = writeln!(edges, "c{k} .. {a}");
+    }
     let containers: &[&str] = if mixed {
         &["rectangle", "usecase"]
     } else {
@@ -171,6 +184,20 @@ struct Emitter<'a> {
     rendered: Vec<ElementRef>,
     /// Memo of [`Self::has_content`] per element.
     content: HashMap<ElementRef, bool>,
+    /// Annotated element and note text, in model order; `None` once
+    /// the note is drawn inside its block.
+    notes: Vec<(ElementRef, Option<String>)>,
+    /// How many notes are drawn inside their blocks.
+    notes_inside: usize,
+    /// Port alias → `portout` / `portin` from the first connector end
+    /// at it, for each port without a declared direction.
+    port_keyword: HashMap<String, &'static str>,
+}
+
+/// Stands for the keyword of a port without a declared direction until
+/// the connector pass knows which end of a connector the port is.
+fn port_marker(alias: &str) -> String {
+    format!("\u{1}{alias}\u{1}")
 }
 
 impl Emitter<'_> {
@@ -365,6 +392,19 @@ impl Emitter<'_> {
             return;
         }
         self.body.push_str(" {\n");
+        // A note on a block with content goes inside the block, next to
+        // what it annotates; a link line to the outer border can run far.
+        let texts: Vec<String> = self
+            .notes
+            .iter_mut()
+            .filter(|(target, _)| *target == e)
+            .filter_map(|(_, text)| text.take())
+            .collect();
+        for text in texts {
+            self.notes_inside += 1;
+            self.indent(depth + 1);
+            let _ = writeln!(self.body, "note \"{text}\" as c{}", self.notes_inside);
+        }
         for m in inner {
             match self.classify(m) {
                 Kind::Port => self.render_port(m, None, depth + 1),
@@ -453,11 +493,19 @@ impl Emitter<'_> {
             }
         };
         let keyword = match self.r.declared_direction(p) {
-            Some("in") => "portin",
-            Some("out") => "portout",
-            _ => "port",
+            Some("in") => "portin".to_string(),
+            Some("out") => "portout".to_string(),
+            _ => {
+                self.port_keyword.insert(alias.clone(), "port");
+                port_marker(&alias)
+            }
         };
-        let label = usage_label(self.r, p);
+        // The name only: PlantUML puts a port label beside the port, on
+        // the connector, and a long `name : Type` label pulls the
+        // connector off the port.
+        let label = display_name(self.r, p)
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| usage_label(self.r, p));
         let label = if label.trim().is_empty() {
             "(port)".to_string()
         } else {
@@ -555,6 +603,13 @@ impl Emitter<'_> {
                         String::new()
                     }
                 };
+                for (port, keyword) in [(&w[0].0, "portout"), (&w[1].0, "portin")] {
+                    if let Some(k) = self.port_keyword.get_mut(port) {
+                        if *k == "port" {
+                            *k = keyword;
+                        }
+                    }
+                }
                 let source_label = end_label(at, &w[0]);
                 let target_label = end_label(at + 1, &w[1]);
                 let _ = writeln!(
