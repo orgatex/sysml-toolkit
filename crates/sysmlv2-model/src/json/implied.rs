@@ -8890,7 +8890,8 @@ fn transition_source(b: &Builder, transition: usize, carrier: Option<usize>) -> 
 /// What a target transition's implicit source is at a point of its owner's
 /// body (SysML 8.2.2.21): the last action before it that can stand as a
 /// predecessor ([`is_previous_candidate`]: no parameter, no transition, no
-/// connector but a flow or message), or the written source of the last
+/// connector but a flow or message) or that an initial node member names
+/// (`first a;`), or the written source of the last
 /// transition before it, whichever comes later (`if g then a; else b;`
 /// after `first x` both leave `x`, after `decide d` both leave `d`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -8909,6 +8910,22 @@ pub(super) enum Anchor {
 pub(super) fn implicit_transition_anchor(b: &Builder, transition: usize, carrier: usize) -> Anchor {
     let mut anchor = Anchor::None;
     for &rel in b.elements[carrier].owned_relationships.iter() {
+        if b.elements[rel].ty == "Membership" {
+            // An initial node member (`first a;`) names the action it
+            // stands for without owning it.
+            let id = b.elements[rel]
+                .props
+                .get("memberElement")
+                .and_then(|v| v.as_reference());
+            match id.map(|id| b.built_ids().and_then(|ids| ids.get(&id).copied())) {
+                Some(Some(member)) if is_a!(b.elements[member], "ActionUsage") => {
+                    anchor = Anchor::Element(member);
+                }
+                Some(None) => anchor = Anchor::Unresolved,
+                _ => {}
+            }
+            continue;
+        }
         if !is_a!(b.elements[rel], "FeatureMembership") {
             continue;
         }

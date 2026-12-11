@@ -141,9 +141,16 @@ pub(super) fn endpoints_from(
                 // connector but a flow or message (`decide d; if g then b;
                 // then c;` leaves `c` from `d`, not from the guarded
                 // transition). It reaches the next occurrence whatever it is.
+                // An initial node member (`first start;`) names the
+                // occurrence it stands for without owning it.
+                let initial = |rel: usize, member: usize| {
+                    b.elements[rel].ty == "Membership"
+                        && is_a!(b.elements[member], "OccurrenceUsage")
+                };
                 let predecessor = |rel: usize, member: usize| {
-                    occurrence(rel, member)
-                        && super::implied::is_previous_candidate(b, owner, rel, member)
+                    initial(rel, member)
+                        || occurrence(rel, member)
+                            && super::implied::is_previous_candidate(b, owner, rel, member)
                 };
                 let mut previous = None;
                 for &(rel, member) in &members {

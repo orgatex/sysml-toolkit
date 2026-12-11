@@ -87,6 +87,7 @@ mod inherited_battery;
 mod inherited_default_report;
 mod inherited_lookup;
 mod inherited_lookup_provenance;
+mod initial_node_successions;
 mod instantiation_callee_typing;
 mod json;
 mod kerml;
