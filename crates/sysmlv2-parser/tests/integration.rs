@@ -136,6 +136,7 @@ mod sysml_assertion_roles;
 mod transition_sources;
 mod usage_operations;
 mod visit;
+mod written_arguments;
 mod xmi_audit;
 
 #[test]

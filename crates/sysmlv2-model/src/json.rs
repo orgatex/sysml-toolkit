@@ -1443,6 +1443,9 @@ pub(crate) struct Builder {
     #[serde(serialize_with = "crate::prepared::sorted_set")]
     pub(crate) payload_flows: HashSet<usize>,
     pub(crate) contract_exprs: crate::layered::LayeredMap<usize, (usize, Expr)>,
+    /// The written `via` expression of an accept node, by its receiver
+    /// parameter, for [`ResolvedModel::written_argument`]; no contract.
+    pub(crate) via_exprs: crate::layered::LayeredMap<usize, Expr>,
     /// Authored ranges for semantic checks: (source element, lexical scope,
     /// clause). Header rows name the constrained element; body/named domain
     /// rows name the MultiplicityRange itself and do not specify its cardinality.
@@ -3013,6 +3016,7 @@ impl Builder {
         self.values.freeze();
         self.owned_cross_features.freeze();
         self.contract_exprs.freeze();
+        self.via_exprs.freeze();
         self.transition_guards.freeze();
         self.decl_spans.freeze();
         self.member_spans.freeze();
@@ -6680,6 +6684,7 @@ impl Builder {
                     let fv = self.new_relationship("FeatureValue", ru, "value");
                     self.set(fv, "isImplied", json!(false));
                     self.build_expr(via, fv, scope, "expr");
+                    self.via_exprs.insert(ru, (**via).clone());
                 }
             }
             UsageDetail::Send { payload, via, to } => {
@@ -17687,6 +17692,34 @@ impl ResolvedModel {
             .values
             .get(&e.0)
             .map(|(s, expr)| (ScopeRef(*s), expr.clone()))
+    }
+
+    /// The expression an argument of a node declaration is written with:
+    /// the payload, sender and receiver of a send (`new OverTemp()`,
+    /// `controller`), the `via` of an accept and the target and value of an
+    /// assignment, each by its parameter or by the argument expression that
+    /// [`Self::derived`] gives for it (`payloadArgument`,
+    /// `receiverArgument`); and the operand of a time or change trigger by
+    /// its `TriggerInvocationExpression` (`maintenanceTime` of `accept at
+    /// maintenanceTime`). `None` for any other element and for an empty
+    /// argument slot.
+    pub fn written_argument(&mut self, e: ElementRef) -> Option<Expr> {
+        let written = |b: &Builder, x: usize| {
+            b.contract_exprs
+                .get(&x)
+                .map(|(_, expr)| expr)
+                .or_else(|| b.via_exprs.get(&x))
+                .cloned()
+        };
+        if let Some(expr) = written(&self.b, e.0) {
+            return Some(expr);
+        }
+        let rel = self.b.elements[e.0].owning_relationship?;
+        if self.b.elements[rel].ty != "FeatureValue" {
+            return None;
+        }
+        let parameter = self.owner(e)?;
+        written(&self.b, parameter.0)
     }
 
     /// A calculation's evaluable body: its trailing result expression,
