@@ -340,8 +340,7 @@ fn included(
         if !r.b.semantic_ready {
             return Err(incomplete());
         }
-        let mut context = crate::json::membership_context::MembershipContext::default();
-        r.b.exposure_condition_ids(scope, &mut context)
+        r.b.exposure_condition_ids(scope)
     } else {
         r.b.scopes[scope].filters.clone()
     };

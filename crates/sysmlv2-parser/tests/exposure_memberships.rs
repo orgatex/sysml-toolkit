@@ -137,18 +137,37 @@ fn self_exposure_uses_an_empty_operation_exclusion_set() {
 }
 
 #[test]
-fn imported_view_conditions_apply_including_private_imports() {
+fn imported_view_conditions_do_not_apply_but_inherited_ones_do() {
     check(
         "package A {part a;} package F {filter false;} view def RejectImported {public import F::*;}",
-        "view rejected {import F::*; expose A::*;}
-         view privateRejected {private import F::*; expose A::*;}
+        "view imported {import F::*; expose A::*;}
+         view privateImported {private import F::*; expose A::*;}
          view inherited:RejectImported {expose A::*;}",
         &[
-            ("rejected", &[]),
-            ("privateRejected", &[]),
+            ("imported", &["A::a"]),
+            ("privateImported", &["A::a"]),
             ("inherited", &[]),
         ],
     );
+}
+
+#[test]
+fn a_view_condition_does_not_filter_a_view_that_exposes_it() {
+    let user = "package P {
+                    part a;
+                    view whole {expose P::**;}
+                    view rejecting {expose P::**; filter false;}
+                }";
+    for (mode, (_, mut r)) in models("", user).into_iter().enumerate() {
+        let part = r.resolve_qualified("P::a").unwrap();
+        let whole = r.resolve_qualified("P::whole").unwrap();
+        let rejecting = r.resolve_qualified("P::rejecting").unwrap();
+        assert!(
+            r.view_exposed_elements(whole).contains(&part),
+            "mode={mode}"
+        );
+        assert!(r.view_exposed_elements(rejecting).is_empty(), "mode={mode}");
+    }
 }
 
 #[test]

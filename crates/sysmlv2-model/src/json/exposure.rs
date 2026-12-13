@@ -11,7 +11,8 @@ impl ResolvedModel {
     /// Elements contributed by the view's owned `expose` relationships, in
     /// relationship/import discovery order, deduplicated after Membership
     /// projection. Ordinary imports can resolve exposure names but do not
-    /// themselves expose elements. Owned, imported, and inherited view conditions apply.
+    /// themselves expose elements. Owned and inherited view conditions apply,
+    /// as the prose of `includeAsExposed` says; imported ones do not.
     ///
     /// This retains the compatibility filter policy: an unknown condition
     /// admits the element. Imported-membership completeness and normative
@@ -28,7 +29,7 @@ impl ResolvedModel {
             self.b.ensure_positional_redefinitions();
         }
         let mut context = MembershipContext::default();
-        let filters = self.b.exposure_condition_ids(scope, &mut context);
+        let filters = self.b.exposure_condition_ids(scope);
         let memberships = self.b.exposure_memberships(view.0, scope, &mut context);
         let mut emitted = HashSet::new();
         memberships
@@ -47,35 +48,22 @@ impl ResolvedModel {
 }
 
 impl Builder {
-    /// The scope already indexes local filter ASTs. Imported and inherited
-    /// conditions are selected through actual surviving ElementFilterMembership
-    /// identities,
+    /// The scope already indexes local filter ASTs. Inherited conditions are
+    /// selected through actual surviving ElementFilterMembership identities,
     /// not through an unfiltered walk of every ancestor's filter list.
-    pub(super) fn exposure_condition_ids(
-        &mut self,
-        scope: usize,
-        context: &mut MembershipContext,
-    ) -> Vec<usize> {
-        // Every supported condition is indexed here, including imported and
-        // inherited declarations. No condition projection is needed if the
+    pub(super) fn exposure_condition_ids(&mut self, scope: usize) -> Vec<usize> {
+        // Every supported condition is indexed here, including inherited
+        // declarations. No condition projection is needed if the
         // entire model has no filter expression.
         if self.filter_exprs.is_empty() {
             return Vec::new();
         }
         let mut filters = self.scopes[scope].filters.clone();
         let inherited = self.inherited_bindings(scope, true);
-        let mut imported = InheritedBindings::default();
-        let imported_order = self.imported_bindings_with_context(
-            scope,
-            true,
-            LookupAccess::All,
-            &mut imported,
-            context,
-        );
         let mut wanted = HashSet::new();
         let mut scopes = Vec::new();
         let mut seen_scopes = HashSet::new();
-        for &membership in inherited.membership_order.iter().chain(&imported_order) {
+        for &membership in &inherited.membership_order {
             if !is_a!(self.elements[membership], "ElementFilterMembership") {
                 continue;
             }
