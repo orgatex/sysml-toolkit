@@ -841,9 +841,14 @@ impl Validator {
             let Some(id) = member_identification(&m.kind) else {
                 continue;
             };
-            let Some(metaclass) = member_metaclass(&m.kind) else {
+            let Some(mut metaclass) = member_metaclass(&m.kind) else {
                 continue;
             };
+            if self.dialect == Dialect::Kerml
+                && metaclass == NamedMetaclass::Usage(UsageKind::Default)
+            {
+                metaclass = NamedMetaclass::Usage(UsageKind::Feature);
+            }
             let mut names: Vec<&Name> = Vec::new();
             names.extend(&id.short_name);
             // An element whose short name equals its name only declares one

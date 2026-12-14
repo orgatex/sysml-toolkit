@@ -356,6 +356,24 @@ fn duplicate_member_names() {
 }
 
 #[test]
+fn kerml_features_without_keyword_are_features() {
+    for src in [
+        "package P { classifier C { in y; feature y; } }",
+        "package P { function F { in y; feature y; } }",
+        "package P { classifier Q { expr e { y; feature y; } } }",
+        "package P { behavior B { in y; step y; } }",
+    ] {
+        let msgs = check_kerml(src);
+        assert_eq!(msgs.len(), 1, "{src}: {msgs:#?}");
+        assert!(
+            msgs[0].contains("name `y` is already used by an earlier member"),
+            "{src}: {msgs:#?}"
+        );
+    }
+    assert!(check_kerml("package P { classifier C { in y; class y; } }").is_empty());
+}
+
+#[test]
 fn requirement_and_case_subject_cardinalities() {
     assert_one_error(
         "requirement def R { subject s1; subject s2; }",
