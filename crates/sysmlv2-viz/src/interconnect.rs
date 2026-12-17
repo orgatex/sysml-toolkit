@@ -567,10 +567,21 @@ impl Emitter<'_> {
                 ty,
                 "FlowUsage" | "SuccessionFlowUsage" | "Flow" | "SuccessionFlow"
             );
+            // An interface definition says more than the kind, so it
+            // takes the place of the tag.
+            let interface_types: Vec<String> = if ty == "InterfaceUsage" {
+                self.r
+                    .typings(c)
+                    .into_iter()
+                    .filter_map(|t| self.r.element_name(t).map(str::to_string))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let (arrow, tag) = match ty {
                 _ if is_flow => ("-->", None),
                 "BindingConnectorAsUsage" | "BindingConnector" => ("..", Some("=")),
-                "InterfaceUsage" => ("--", Some("«interface»")),
+                "InterfaceUsage" if interface_types.is_empty() => ("--", Some("«interface»")),
                 "AllocationUsage" => ("..>", Some("«allocate»")),
                 _ => ("--", None),
             };
@@ -578,8 +589,12 @@ impl Emitter<'_> {
             if let Some(t) = tag {
                 parts.push(t.to_string());
             }
-            if let Some(n) = self.r.element_name(c) {
-                parts.push(n.to_string());
+            let name = self.r.element_name(c).map(str::to_string);
+            match (name, interface_types.is_empty()) {
+                (Some(n), true) => parts.push(n),
+                (Some(n), false) => parts.push(format!("{n} : {}", interface_types.join(", "))),
+                (None, false) => parts.push(interface_types.join(", ")),
+                (None, true) => {}
             }
             if is_flow {
                 if let Some(p) = crate::payload_label(self.r, c) {

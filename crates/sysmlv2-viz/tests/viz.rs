@@ -4051,3 +4051,32 @@ fn interconnection_note_of_a_block_sits_inside_it() {
     assert!(open < note && note < close, "{out}");
     assert!(!out.contains(" .. "), "{out}");
 }
+
+/// The label of an interface edge names its interface definition, as
+/// the definition says more than the kind. An untyped interface keeps
+/// the kind.
+#[test]
+fn interconnection_interface_edge_names_its_definition() {
+    let mut r = resolved(
+        "package IT {
+            port def Jack;
+            interface def Cable { end a : Jack; end b : ~Jack; }
+            part def Amp { port line : Jack; port aux : Jack; }
+            part def Speaker { port feed : ~Jack; port spare : ~Jack; }
+            part stage {
+                part amp : Amp;
+                part main : Speaker;
+                interface : Cable connect amp.line to main.feed;
+                interface link : Cable connect amp.aux to main.spare;
+                interface connect amp.aux to main.feed;
+            }
+        }",
+    );
+    let out = plantuml(&mut r, None, &view_opts(View::Interconnection));
+    let labels: Vec<&str> = out
+        .lines()
+        .filter(|l| l.contains(" -- "))
+        .filter_map(|l| l.split_once(" : ").map(|(_, label)| label))
+        .collect();
+    assert_eq!(labels, ["Cable", "link : Cable", "«interface»"], "{out}");
+}

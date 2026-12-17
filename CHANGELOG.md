@@ -15,6 +15,7 @@
 - The interconnection view (`viz --view interconnection`, Rust `View::Interconnection`) labels a port with its name only, where it showed `name : Type`. PlantUML puts a port label beside the port, on the connector, and a long label also pulls the connector away from the port.
 - In the interconnection view, a port with no declared direction is a `portout` when it is the first end of its first connector and a `portin` when it is the second end. PlantUML then puts the two ports on the facing edges of their parts, so a connector no longer runs through a part title. A port with no connector stays a `port`.
 - In the interconnection view, the comment or doc of a block that holds parts or ports is a note inside that block, with no link line. Before, the note was outside the diagram with a link line to the block border, often far from the text.
+- In the interconnection view, an interface edge is labelled with its interface definition, for example `ChannelSounding`, or `link : ChannelSounding` when the interface has a name. Before, it showed `«interface»`, which an interface with no type still shows.
 
 ## v0.13.1
 
