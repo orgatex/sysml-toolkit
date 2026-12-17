@@ -264,7 +264,7 @@ const WHITE_BOX: &str = "package P {
     }
     part def White :> Black {
         part :>> anchor { port m : M; }
-        part :>> tag;
+        part :>> tag[1];
         part :>> service { port m : ~M; }
         interface : Link connect anchor.m to service.m;
     }
@@ -281,6 +281,13 @@ fn context_draws_a_redefined_part_once() {
             .count();
         assert_eq!(n, 1, "{name} in\n{out}");
     }
+}
+
+#[test]
+fn context_shows_the_inherited_multiplicity_of_a_redefined_part() {
+    let out = render(WHITE_BOX, "P::White");
+    alias(&out, "anchor : Anchor [1..*]");
+    alias(&out, "tag : Tag [1]");
 }
 
 #[test]

@@ -16,8 +16,8 @@ use sysmlv2_model::json::{ElementRef, ResolvedModel};
 
 use crate::interconnect::CONNECTORS;
 use crate::{
-    VizOptions, escape, frame, inline_label, link_suffix, node_usage_label, stereo_text,
-    style_header,
+    VizOptions, escape, frame, inline_label, link_suffix, multiplicity_suffix, node_usage_label,
+    stereo_text, style_header,
 };
 
 const DIRECTIONS: [&str; 2] = ["-up-", "-down-"];
@@ -78,6 +78,22 @@ fn collect(r: &mut ResolvedModel, e: ElementRef, found: &mut Found) {
     }
 }
 
+/// The multiplicity of the nearest part that `part` redefines, when `part`
+/// declares none (`part :>> anchor` shows the `[0..*]` of `anchor`).
+fn inherited_multiplicity(r: &mut ResolvedModel, part: ElementRef) -> Option<String> {
+    if multiplicity_suffix(r, part).is_some() {
+        return None;
+    }
+    let mut cur = part;
+    for _ in 0..32 {
+        cur = *r.redefinition_targets(cur).first()?;
+        if let Some(mult) = multiplicity_suffix(r, cur) {
+            return Some(mult);
+        }
+    }
+    None
+}
+
 pub(crate) fn emit(r: &mut ResolvedModel, tops: &[ElementRef], opts: &VizOptions) -> String {
     let mut found = Found::default();
     for &top in tops {
@@ -128,7 +144,11 @@ pub(crate) fn emit(r: &mut ResolvedModel, tops: &[ElementRef], opts: &VizOptions
 
     let mut body = String::new();
     for (i, &p) in parts.iter().enumerate() {
-        let label = node_usage_label(r, p);
+        let mut label = node_usage_label(r, p);
+        if let Some(mult) = inherited_multiplicity(r, p) {
+            label.push(' ');
+            label.push_str(&mult);
+        }
         let mut stereos = stereo_text(r, opts, p, "part");
         if Some(i) == centre {
             stereos.push_str(" <<system>>");
