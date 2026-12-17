@@ -119,7 +119,7 @@ pub(crate) fn emit(
         opts,
         mixed,
         alias: HashMap::new(),
-        typed_port_alias: HashMap::new(),
+        inherited_alias: HashMap::new(),
         body: String::new(),
         edges: String::new(),
         connectors: Vec::new(),
@@ -170,14 +170,16 @@ struct Emitter<'a> {
     opts: &'a VizOptions,
     mixed: bool,
     alias: HashMap<ElementRef, String>,
-    /// Ports inherited from a usage's definition, aliased per
-    /// (usage, definition port) — the same port renders on every usage
-    /// of the definition.
-    /// (usage alias, definition port) → the alias of that port's chip on that usage (see [`project_end`]).
-    typed_port_alias: HashMap<(String, ElementRef), String>,
+    /// Ports and parts inherited from a usage's definition render on
+    /// every usage of the definition, so their aliases are per node:
+    /// (node alias, definition member) → the alias of that member on
+    /// that node (see [`project_end`]).
+    inherited_alias: HashMap<(String, ElementRef), String>,
     body: String,
     edges: String,
-    connectors: Vec<ElementRef>,
+    /// Connectors, each with the alias of the node that holds it, from
+    /// which its ends resolve (see [`project_end`]).
+    connectors: Vec<(ElementRef, Option<String>)>,
     /// Successions and transitions (mixed).
     behavior_edges: Vec<ElementRef>,
     /// Every node drawn (mixed reference-edge pass).
@@ -202,7 +204,7 @@ fn port_marker(alias: &str) -> String {
 
 impl Emitter<'_> {
     fn next_alias(&self) -> String {
-        format!("n{}", self.alias.len() + self.typed_port_alias.len() + 1)
+        format!("n{}", self.alias.len() + self.inherited_alias.len() + 1)
     }
 
     fn alias_for(&mut self, e: ElementRef) -> String {
@@ -296,7 +298,7 @@ impl Emitter<'_> {
             Kind::Usecase => self.render_usecase(e, depth),
             // A port not nested in a rendered block still needs a node.
             Kind::Port => self.render_top_port(e, depth),
-            Kind::Connector => self.connectors.push(e),
+            Kind::Connector => self.connectors.push((e, None)),
             Kind::BehaviorEdge => self.behavior_edges.push(e),
             Kind::Skip => {}
         }
@@ -359,15 +361,25 @@ impl Emitter<'_> {
                 continue;
             }
             match self.classify(m) {
-                Kind::Connector => self.connectors.push(m),
+                Kind::Connector => self.connectors.push((m, Some(alias.clone()))),
                 Kind::BehaviorEdge => self.behavior_edges.push(m),
                 Kind::Skip => {}
                 _ => inner.push(m),
             }
         }
         // Ports declared on the usage's definition render on the usage.
+        // The interconnection view also draws the definition's parts and
+        // connectors there; the mixed view draws them in the definition.
         let inherited = if is_usage {
             self.inherited_ports(e)
+        } else {
+            Vec::new()
+        };
+        let inherited_parts = if is_usage && !self.mixed {
+            for c in self.inherited_connectors(e) {
+                self.connectors.push((c, Some(alias.clone())));
+            }
+            self.inherited_parts(e)
         } else {
             Vec::new()
         };
@@ -387,7 +399,7 @@ impl Emitter<'_> {
             escape(&label)
         );
         self.rendered.push(e);
-        if inner.is_empty() && inherited.is_empty() {
+        if inner.is_empty() && inherited.is_empty() && inherited_parts.is_empty() {
             self.body.push('\n');
             return;
         }
@@ -412,10 +424,84 @@ impl Emitter<'_> {
             }
         }
         for p in inherited {
-            self.render_port(p, Some(e), depth + 1);
+            self.render_port(p, Some(&alias), depth + 1);
+        }
+        for p in inherited_parts {
+            self.render_inherited_part(p, &alias, depth + 1, &mut Vec::new());
         }
         self.indent(depth);
         self.body.push_str("}\n");
+    }
+
+    /// A part of a definition, drawn on the node `on` of a usage of that
+    /// definition, with its own ports and parts. `path` holds the
+    /// inherited parts that contain this one: a part that contains itself
+    /// through its type stops there.
+    fn render_inherited_part(
+        &mut self,
+        m: ElementRef,
+        on: &str,
+        depth: usize,
+        path: &mut Vec<ElementRef>,
+    ) {
+        let alias = self.inherited_alias_for(on, m);
+        let stereo = stereotype(self.r.element_type(m));
+        let label = node_usage_label(self.r, m);
+        let label = if label.trim().is_empty() {
+            format!("({stereo})")
+        } else {
+            label
+        };
+        let mut ports: Vec<ElementRef> = Vec::new();
+        let mut parts: Vec<ElementRef> = Vec::new();
+        let mut connectors = self.inherited_connectors(m);
+        for f in self.r.owned_members(m) {
+            match self.r.element_type(f) {
+                "PortUsage" => ports.push(f),
+                ty if BLOCK_USAGES.contains(&ty) => parts.push(f),
+                ty if CONNECTORS.contains(&ty) => connectors.push(f),
+                _ => {}
+            }
+        }
+        ports.extend(self.inherited_ports(m));
+        parts.extend(self.inherited_parts(m));
+        for c in connectors {
+            self.connectors.push((c, Some(alias.clone())));
+        }
+        path.push(m);
+        parts.retain(|p| !path.contains(p));
+        let stereos = stereo_text(self.r, self.opts, m, &stereo);
+        let link = link_suffix(self.r, self.opts, m);
+        self.indent(depth);
+        let _ = write!(
+            self.body,
+            "rectangle \"{}\" as {alias} {stereos}{link}",
+            escape(&label)
+        );
+        if ports.is_empty() && parts.is_empty() {
+            self.body.push('\n');
+        } else {
+            self.body.push_str(" {\n");
+            for p in ports {
+                self.render_port(p, Some(&alias), depth + 1);
+            }
+            for p in parts {
+                self.render_inherited_part(p, &alias, depth + 1, path);
+            }
+            self.indent(depth);
+            self.body.push_str("}\n");
+        }
+        path.pop();
+    }
+
+    fn inherited_alias_for(&mut self, on: &str, m: ElementRef) -> String {
+        let key = (on.to_string(), m);
+        if let Some(a) = self.inherited_alias.get(&key) {
+            return a.clone();
+        }
+        let a = self.next_alias();
+        self.inherited_alias.insert(key, a.clone());
+        a
     }
 
     /// A case-family node (mixed): `usecase` cannot nest, so members
@@ -445,7 +531,7 @@ impl Emitter<'_> {
         self.rendered.push(e);
         for m in self.r.owned_members(e) {
             match self.classify(m) {
-                Kind::Connector => self.connectors.push(m),
+                Kind::Connector => self.connectors.push((m, None)),
                 Kind::BehaviorEdge => self.behavior_edges.push(m),
                 Kind::Skip | Kind::Port => {}
                 _ => {
@@ -468,29 +554,34 @@ impl Emitter<'_> {
     /// declared by a definition that happens to live in a loaded library
     /// still arrive, because the typing that reaches them is written.
     fn inherited_ports(&mut self, e: ElementRef) -> Vec<ElementRef> {
+        self.inherited(e, |ty| ty == "PortUsage")
+    }
+
+    /// Parts `e` inherits, by the rules of [`Self::inherited_ports`].
+    fn inherited_parts(&mut self, e: ElementRef) -> Vec<ElementRef> {
+        self.inherited(e, |ty| BLOCK_USAGES.contains(&ty))
+    }
+
+    /// Connectors `e` inherits, by the rules of [`Self::inherited_ports`].
+    fn inherited_connectors(&mut self, e: ElementRef) -> Vec<ElementRef> {
+        self.inherited(e, |ty| CONNECTORS.contains(&ty))
+    }
+
+    fn inherited(&mut self, e: ElementRef, kind: fn(&str) -> bool) -> Vec<ElementRef> {
         self.r
             .inherited_features(e, false)
             .into_iter()
-            .filter(|&m| self.r.element_type(m) == "PortUsage")
+            .filter(|&m| kind(self.r.element_type(m)))
             .filter(|&m| !(self.r.is_library_element(m) && self.r.is_abstract(m)))
             .collect()
     }
 
-    /// One port node. `on` is the usage box a definition port renders
-    /// on (`None` for a port owned by the block itself).
-    fn render_port(&mut self, p: ElementRef, on: Option<ElementRef>, depth: usize) {
+    /// One port node. `on` is the alias of the node a definition port
+    /// renders on (`None` for a port owned by the block itself).
+    fn render_port(&mut self, p: ElementRef, on: Option<&str>, depth: usize) {
         let alias = match on {
             None => self.alias_for(p),
-            Some(owner) => {
-                let owner_alias = self.alias_for(owner);
-                if let Some(a) = self.typed_port_alias.get(&(owner_alias.clone(), p)) {
-                    a.clone()
-                } else {
-                    let a = self.next_alias();
-                    self.typed_port_alias.insert((owner_alias, p), a.clone());
-                    a
-                }
-            }
+            Some(owner) => self.inherited_alias_for(owner, p),
         };
         let keyword = match self.r.declared_direction(p) {
             Some("in") => "portin".to_string(),
@@ -539,13 +630,13 @@ impl Emitter<'_> {
     }
 
     fn end_alias(&mut self, chain: &[ElementRef]) -> Option<String> {
-        project_end(self.r, chain, &self.alias, &self.typed_port_alias).map(|(id, _)| id)
+        project_end(self.r, chain, None, &self.alias, &self.inherited_alias).map(|(id, _)| id)
     }
 
     fn emit_connector_edges(&mut self) {
         // Collection is over, so the pass takes the list rather than
         // copying it to keep the emitter free to mutate.
-        for c in std::mem::take(&mut self.connectors) {
+        for (c, holder) in std::mem::take(&mut self.connectors) {
             let ends = self.r.connector_end_targets(c);
             let Some(aliases): Option<Vec<_>> = ends
                 .iter()
@@ -553,7 +644,13 @@ impl Emitter<'_> {
                     if end.spelling.is_some() {
                         return None;
                     }
-                    project_end(self.r, &end.chain, &self.alias, &self.typed_port_alias)
+                    project_end(
+                        self.r,
+                        &end.chain,
+                        holder.as_deref(),
+                        &self.alias,
+                        &self.inherited_alias,
+                    )
                 })
                 .collect()
             else {
@@ -749,9 +846,12 @@ impl Emitter<'_> {
 /// Project a chain onto its deepest rendered occurrence. Crossing into a
 /// type's member must not jump to that member's separate declaration box.
 /// The returned prefix length lets callers retain the unrendered feature path.
+/// `holder` is the node that holds the connector: a chain can start at a
+/// member copied onto it.
 pub(crate) fn project_end(
     r: &mut ResolvedModel,
     chain: &[ElementRef],
+    holder: Option<&str>,
     drawn: &HashMap<ElementRef, String>,
     typed_ports: &HashMap<(String, ElementRef), String>,
 ) -> Option<(String, usize)> {
@@ -760,7 +860,7 @@ pub(crate) fn project_end(
     // the node the chain stands on, where a port copied onto it (a
     // usage's port through its definition, a port's nested port) is
     // keyed by that node rather than by the element it copies
-    let mut context_node: Option<String> = None;
+    let mut context_node: Option<String> = holder.map(str::to_string);
     for (i, &link) in chain.iter().enumerate() {
         if let Some(node) = &context_node {
             if let Some(id) = typed_ports.get(&(node.clone(), link)) {

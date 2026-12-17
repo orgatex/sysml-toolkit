@@ -1605,6 +1605,7 @@ impl IcGraphEmitter<'_> {
                     crate::interconnect::project_end(
                         self.r,
                         &end.chain,
+                        None,
                         &self.drawn,
                         &self.typed_port,
                     )

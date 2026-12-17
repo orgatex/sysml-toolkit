@@ -16,6 +16,7 @@
 - In the interconnection view, a port with no declared direction is a `portout` when it is the first end of its first connector and a `portin` when it is the second end. PlantUML then puts the two ports on the facing edges of their parts, so a connector no longer runs through a part title. A port with no connector stays a `port`.
 - In the interconnection view, the comment or doc of a block that holds parts or ports is a note inside that block, with no link line. Before, the note was outside the diagram with a link line to the block border, often far from the text.
 - In the interconnection view, an interface edge is labelled with its interface definition, for example `ChannelSounding`, or `link : ChannelSounding` when the interface has a name. Before, it showed `«interface»`, which an interface with no type still shows.
+- In the interconnection view, a part usage shows the parts of its definition inside its box, each with its own ports and parts, and the connectors of the definition draw between them. A connector that the usage owns can start at such a part. Before, the box showed only the ports of the definition. A part whose type contains it again shows once.
 
 ## v0.13.1
 

@@ -35,6 +35,38 @@ fn resolved_named(name: &str, src: &str) -> ResolvedModel {
     ResolvedModel::build(&model)
 }
 
+/// The labels of the nodes that hold the node labelled `label`, outer
+/// first, and its alias.
+fn containers_of(uml: &str, label: &str) -> Option<(Vec<String>, String)> {
+    let mut stack: Vec<String> = Vec::new();
+    for line in uml.lines() {
+        let line = line.trim();
+        if line == "}" {
+            stack.pop();
+            continue;
+        }
+        let Some((_, rest)) = line.split_once('"') else {
+            continue;
+        };
+        let Some((name, rest)) = rest.split_once('"') else {
+            continue;
+        };
+        let alias = rest
+            .trim_start()
+            .strip_prefix("as ")
+            .and_then(|a| a.split_whitespace().next())
+            .unwrap_or("")
+            .to_string();
+        if name == label {
+            return Some((stack, alias));
+        }
+        if line.ends_with('{') {
+            stack.push(name.to_string());
+        }
+    }
+    None
+}
+
 #[test]
 fn graph_redefined_nodes_and_rows_have_resolvable_qualified_names() {
     let mut r = resolved(
@@ -4079,4 +4111,169 @@ fn interconnection_interface_edge_names_its_definition() {
         .filter_map(|l| l.split_once(" : ").map(|(_, label)| label))
         .collect();
     assert_eq!(labels, ["Cable", "link : Cable", "«interface»"], "{out}");
+}
+
+/// A part usage shows the inner parts of its definition, on each usage,
+/// and a connector to a port of an inner part ends at that port.
+#[test]
+fn interconnection_usage_shows_the_inner_parts_of_its_definition() {
+    let mut r = resolved(
+        "package IP {
+            port def Pin;
+            part def Chip { port pin : Pin; }
+            part def Board { part soc : Chip; }
+            part def Host { port bus : ~Pin; }
+            part rig {
+                part a : Board;
+                part b : Board;
+                part host : Host;
+                connect a.soc.pin to host.bus;
+            }
+        }",
+    );
+    let root = r.resolve_qualified("IP::rig").expect("resolves");
+    let out = plantuml(&mut r, Some(root), &view_opts(View::Interconnection));
+    assert_eq!(
+        out.matches("\"soc : Chip\"").count(),
+        2,
+        "each usage of Board shows soc: {out}"
+    );
+    let (holders, _) = containers_of(&out, "soc : Chip").expect("soc drawn");
+    assert_eq!(holders, ["rig", "a : Board"], "{out}");
+    let (holders, pin) = containers_of(&out, "pin").expect("pin drawn");
+    assert_eq!(holders, ["rig", "a : Board", "soc : Chip"], "{out}");
+    let (_, bus) = containers_of(&out, "bus").expect("bus drawn");
+    assert!(
+        out.lines().any(|l| l == format!("{pin} -- {bus}")),
+        "the connector ends at the pin of a.soc: {out}"
+    );
+}
+
+/// A part that contains itself through its type shows each level once:
+/// the diagram ends.
+#[test]
+fn interconnection_recursive_part_is_drawn_once() {
+    let mut r = resolved(
+        "package RP {
+            part def Node { part next : Node; }
+            part chain { part head : Node; }
+        }",
+    );
+    let root = r.resolve_qualified("RP::chain").expect("resolves");
+    let out = plantuml(&mut r, Some(root), &view_opts(View::Interconnection));
+    let (holders, _) = containers_of(&out, "next : Node").expect("next drawn");
+    assert_eq!(holders, ["chain", "head : Node"], "{out}");
+    assert_eq!(out.matches("\"next : Node\"").count(), 1, "{out}");
+}
+
+/// A connector between the inner parts of a definition draws on each
+/// usage of the definition, between the ports of that usage's parts.
+#[test]
+fn interconnection_definition_connector_draws_on_each_usage() {
+    let mut r = resolved(
+        "package DC {
+            port def Pin;
+            part def Chip { port pin : Pin; }
+            part def Board {
+                part soc : Chip;
+                part mem : Chip;
+                connect soc.pin to mem.pin;
+            }
+            part rig { part a : Board; part b : Board; }
+        }",
+    );
+    let root = r.resolve_qualified("DC::rig").expect("resolves");
+    let out = plantuml(&mut r, Some(root), &view_opts(View::Interconnection));
+    let pins: Vec<String> = out
+        .lines()
+        .filter(|l| l.contains("\"pin\""))
+        .filter_map(|l| l.split(" as ").nth(1).map(str::to_string))
+        .collect();
+    assert_eq!(pins.len(), 4, "{out}");
+    let edges: Vec<&str> = out.lines().filter(|l| l.contains(" -- ")).collect();
+    assert_eq!(
+        edges,
+        [
+            format!("{} -- {}", pins[0], pins[1]),
+            format!("{} -- {}", pins[2], pins[3])
+        ],
+        "one edge inside each board: {out}"
+    );
+}
+
+/// A connector that a usage owns can start at a part the usage
+/// inherits from its definition.
+#[test]
+fn interconnection_usage_connector_reaches_its_inherited_parts() {
+    let mut r = resolved(
+        "package UC {
+            port def Pin;
+            part def Chip { port pin : Pin; }
+            part def Board { part soc : Chip; part mem : Chip; }
+            part rig {
+                part a : Board { connect soc.pin to mem.pin; }
+            }
+        }",
+    );
+    let root = r.resolve_qualified("UC::rig").expect("resolves");
+    let out = plantuml(&mut r, Some(root), &view_opts(View::Interconnection));
+    let pins: Vec<String> = out
+        .lines()
+        .filter(|l| l.contains("\"pin\""))
+        .filter_map(|l| l.split(" as ").nth(1).map(str::to_string))
+        .collect();
+    assert_eq!(pins.len(), 2, "{out}");
+    assert!(
+        out.lines()
+            .any(|l| l == format!("{} -- {}", pins[0], pins[1])),
+        "{out}"
+    );
+}
+
+/// A part that a usage redefines replaces the part it inherits: the
+/// box shows the redefinition only.
+#[test]
+fn interconnection_redefined_part_replaces_the_inherited_one() {
+    let mut r = resolved(
+        "package RD {
+            part def Chip;
+            part def Chip2 :> Chip;
+            part def Board { part soc : Chip; part mem : Chip; }
+            part rig { part b : Board { part redefines soc : Chip2; } }
+        }",
+    );
+    let root = r.resolve_qualified("RD::rig").expect("resolves");
+    let out = plantuml(&mut r, Some(root), &view_opts(View::Interconnection));
+    let (holders, _) = containers_of(&out, "soc : Chip2").expect("soc drawn");
+    assert_eq!(holders, ["rig", "b : Board"], "{out}");
+    assert!(containers_of(&out, "soc : Chip").is_none(), "{out}");
+    let (holders, _) = containers_of(&out, "mem : Chip").expect("mem drawn");
+    assert_eq!(holders, ["rig", "b : Board"], "{out}");
+}
+
+/// The mixed view draws a definition once: a usage box does not repeat
+/// the parts and connectors of its definition.
+#[test]
+fn mixed_usage_leaves_inherited_parts_to_its_definition() {
+    let mut r = resolved(
+        "package MX {
+            port def Pin;
+            part def Chip { port pin : Pin; }
+            part def Board {
+                part soc : Chip;
+                part mem : Chip;
+                connect soc.pin to mem.pin;
+            }
+            part rig { part a : Board; }
+        }",
+    );
+    let out = plantuml(&mut r, None, &view_opts(View::Mixed));
+    let (holders, _) = containers_of(&out, "soc : Chip").expect("soc drawn");
+    assert_eq!(holders, ["MX", "Board"], "{out}");
+    assert_eq!(out.matches("\"soc : Chip\"").count(), 1, "{out}");
+    assert_eq!(
+        out.lines().filter(|l| l.contains(" -- ")).count(),
+        1,
+        "{out}"
+    );
 }
