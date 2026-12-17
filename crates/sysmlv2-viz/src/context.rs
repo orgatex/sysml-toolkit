@@ -31,13 +31,14 @@ skinparam rectangle {
 
 /// The parts and connectors of a context: its own, then those of its
 /// types (a usage's definitions, a definition's written generals) in
-/// turn. A part that an earlier level already has by name, such as a
-/// redefinition, keeps that level's node.
+/// turn. A part that an earlier level redefines, or already has by name,
+/// keeps that level's node.
 #[derive(Default)]
 struct Found {
     parts: Vec<ElementRef>,
     index: HashMap<ElementRef, usize>,
     names: HashMap<String, usize>,
+    redefined: HashMap<ElementRef, usize>,
     connectors: Vec<ElementRef>,
     visited: HashSet<ElementRef>,
 }
@@ -50,12 +51,19 @@ fn collect(r: &mut ResolvedModel, e: ElementRef, found: &mut Found) {
         let ty = r.element_type(m);
         if ty == "PartUsage" {
             let name = r.element_name(m).map(str::to_string);
-            let known = name.as_ref().and_then(|n| found.names.get(n).copied());
+            let known = found
+                .redefined
+                .get(&m)
+                .copied()
+                .or_else(|| name.as_ref().and_then(|n| found.names.get(n).copied()));
             let i = known.unwrap_or_else(|| {
                 found.parts.push(m);
                 found.parts.len() - 1
             });
             found.index.insert(m, i);
+            for t in r.redefinition_targets(m) {
+                found.redefined.entry(t).or_insert(i);
+            }
             if let Some(n) = name {
                 found.names.entry(n).or_insert(i);
             }

@@ -248,3 +248,76 @@ fn context_of_a_usage_adds_its_own_parts_and_connectors() {
     });
     assert!(joined, "{out}");
 }
+
+const WHITE_BOX: &str = "package P {
+    port def M;
+    interface def Link { end s : M; end t : ~M; }
+    part def Anchor; part def Tag; part def Service;
+    part def Black {
+        part anchor : Anchor[1..*];
+        part tag : Tag[0..*];
+        part service : Service;
+        connect anchor to tag;
+        connect tag to service;
+        connect service to anchor;
+        connect service to tag;
+    }
+    part def White :> Black {
+        part :>> anchor { port m : M; }
+        part :>> tag;
+        part :>> service { port m : ~M; }
+        interface : Link connect anchor.m to service.m;
+    }
+}
+";
+
+#[test]
+fn context_draws_a_redefined_part_once() {
+    let out = render(WHITE_BOX, "P::White");
+    for name in ["anchor", "tag", "service"] {
+        let n = out
+            .lines()
+            .filter(|l| l.starts_with(&format!("rectangle \"{name}")))
+            .count();
+        assert_eq!(n, 1, "{name} in\n{out}");
+    }
+}
+
+#[test]
+fn context_counts_inherited_connectors_of_a_redefined_part() {
+    let out = render(WHITE_BOX, "P::White");
+    let centre = out
+        .lines()
+        .find(|l| l.starts_with("rectangle") && l.contains("<<system>>"))
+        .unwrap_or_else(|| panic!("no centre in\n{out}"));
+    assert!(centre.starts_with("rectangle \"service"), "{out}");
+}
+
+const NAMED: &str = "package P {
+    part def A; part def B;
+    part def Black { part anchor : A; part tag : B; connect anchor to tag; }
+    part def Grey :> Black { part bigAnchor :>> anchor; }
+    part def White :> Grey { part :>> bigAnchor; part hugeTag :>> tag; }
+}
+";
+
+#[test]
+fn context_draws_a_named_redefinition_instead_of_the_redefined_part() {
+    let out = render(NAMED, "P::White");
+    let nodes: Vec<&str> = out
+        .lines()
+        .filter(|l| l.starts_with("rectangle \""))
+        .collect();
+    assert_eq!(nodes.len(), 2, "{out}");
+    let big = alias(&out, "bigAnchor");
+    let huge = alias(&out, "hugeTag");
+    let joined = edges_any(&out, &big, &huge);
+    assert!(joined, "{out}");
+}
+
+fn edges_any(out: &str, a: &str, b: &str) -> bool {
+    out.lines().any(|l| {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        w.len() >= 3 && ((w[0] == a && w[2] == b) || (w[0] == b && w[2] == a))
+    })
+}
